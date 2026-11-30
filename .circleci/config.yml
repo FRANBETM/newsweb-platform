@@ -1,0 +1,99 @@
+version: 2.1
+
+jobs:
+  build-test-publish:
+    machine:
+      image: ubuntu-2404:current
+    environment:
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_NAME: news_db
+      API_HOST: api-service
+      PORT: "4200"
+      IMAGE_NAME: newsweb-platform-web-app
+    steps:
+      - checkout
+
+      - run:
+          name: Prepare build metadata
+          command: |
+            set -e
+            SHORT_SHA=$(git rev-parse --short HEAD)
+            echo "export SHORT_SHA=${SHORT_SHA}" >> "$BASH_ENV"
+            echo "CircleCI Build #${CIRCLE_BUILD_NUM} | Commit: ${SHORT_SHA}"
+
+      - run:
+          name: Build and start containers with Docker Compose
+          command: |
+            set -e
+            docker compose down --remove-orphans || true
+            docker rm -f api-service newsweb_frontend 2>/dev/null || true
+            docker compose up --build -d
+
+            docker tag "${IMAGE_NAME}:latest" "${IMAGE_NAME}:${CIRCLE_BUILD_NUM}"
+            docker tag "${IMAGE_NAME}:latest" "${IMAGE_NAME}:${SHORT_SHA}"
+            docker image ls "${IMAGE_NAME}"
+
+      - run:
+          name: Verify services, DNS resolution and PostgreSQL query
+          command: |
+            set -e
+            docker compose ps
+
+            # 1. Resolución interna por nombre de servicio desde web-app
+            docker compose exec -T web-app getent hosts "${API_HOST}"
+
+            # 2. Espera activa hasta que PostgreSQL acepte conexiones
+            RETRIES=15
+            until docker compose exec -T api-service pg_isready -U "${DB_USER}" -d "${DB_NAME}" -h localhost >/dev/null 2>&1; do
+              RETRIES=$((RETRIES - 1))
+              if [ "$RETRIES" -le 0 ]; then
+                echo "Error: PostgreSQL no respondió a tiempo."
+                exit 1
+              fi
+              sleep 2
+            done
+
+            # 3. Consulta SQL real contra news_db
+            docker compose exec -T api-service psql -U "${DB_USER}" -d "${DB_NAME}" -v ON_ERROR_STOP=1 -c "
+              CREATE TABLE IF NOT EXISTS ci_healthcheck (
+                id SERIAL PRIMARY KEY,
+                build_number VARCHAR(32) NOT NULL,
+                commit_sha VARCHAR(32) NOT NULL,
+                checked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+              );
+              INSERT INTO ci_healthcheck (build_number, commit_sha)
+              VALUES ('${CIRCLE_BUILD_NUM}', '${SHORT_SHA}');
+              SELECT id, build_number, commit_sha, checked_at
+              FROM ci_healthcheck
+              ORDER BY id DESC
+              LIMIT 3;
+            "
+
+      - run:
+          name: Push tagged image to Docker Hub
+          command: |
+            set -e
+            if [ -z "${DOCKERHUB_USERNAME:-}" ] || [ -z "${DOCKERHUB_TOKEN:-}" ]; then
+              echo "Error: Faltan DOCKERHUB_USERNAME o DOCKERHUB_TOKEN en las variables de entorno de CircleCI."
+              exit 1
+            fi
+
+            echo "${DOCKERHUB_TOKEN}" | docker login -u "${DOCKERHUB_USERNAME}" --password-stdin
+
+            REMOTE_REPO="${DOCKERHUB_USERNAME}/${IMAGE_NAME}"
+            docker tag "${IMAGE_NAME}:latest" "${REMOTE_REPO}:latest"
+            docker tag "${IMAGE_NAME}:latest" "${REMOTE_REPO}:${CIRCLE_BUILD_NUM}"
+            docker tag "${IMAGE_NAME}:latest" "${REMOTE_REPO}:${SHORT_SHA}"
+
+            docker push "${REMOTE_REPO}:latest"
+            docker push "${REMOTE_REPO}:${CIRCLE_BUILD_NUM}"
+            docker push "${REMOTE_REPO}:${SHORT_SHA}"
+
+workflows:
+  ci-cd:
+    jobs:
+      - build-test-publish:
+          filters:
+            branches:
+              only: master
