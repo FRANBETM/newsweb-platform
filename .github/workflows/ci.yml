@@ -18,7 +18,7 @@ jobs:
       DB_NAME: news_db
       API_HOST: api-service
       PORT: "4200"
-      IMAGE_NAME: newsweb-pipeline-web-app
+      IMAGE_NAME: newsweb-platform-web-app
 
     steps:
       - name: Checkout repository
@@ -69,9 +69,9 @@ jobs:
               commit_sha VARCHAR(32) NOT NULL,
               checked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
-            INSERT INTO ci_healthcheck (run_number, commit_sha)
+            INSERT INTO ci_healthcheck (build_number, commit_sha)
             VALUES ('${{ github.run_number }}', '${{ steps.meta.outputs.short_sha }}');
-            SELECT id, run_number, commit_sha, checked_at
+            SELECT id, build_number, commit_sha, checked_at
             FROM ci_healthcheck
             ORDER BY id DESC
             LIMIT 3;
