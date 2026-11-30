@@ -62,6 +62,7 @@ jobs:
           done
 
           # 3. Consulta SQL real contra news_db
+          # 3. Consulta SQL real contra news_db
           docker compose exec -T api-service psql -U "${DB_USER}" -d "${DB_NAME}" -v ON_ERROR_STOP=1 -c "
             CREATE TABLE IF NOT EXISTS ci_healthcheck (
               id SERIAL PRIMARY KEY,
@@ -69,10 +70,11 @@ jobs:
               commit_sha VARCHAR(32) NOT NULL,
               checked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
-            INSERT INTO ci_healthcheck (build_number, commit_sha)
+            INSERT INTO ci_healthcheck (run_number, commit_sha)
             VALUES ('${{ github.run_number }}', '${{ steps.meta.outputs.short_sha }}');
-            SELECT id, build_number, commit_sha, checked_at
+            SELECT id, run_number, commit_sha, checked_at
             FROM ci_healthcheck
             ORDER BY id DESC
             LIMIT 3;
           "
+        
