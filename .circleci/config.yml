@@ -5,6 +5,7 @@ jobs:
     machine:
       image: ubuntu-2404:current
     environment:
+      COMPOSE_PROJECT_NAME: newsweb-platform
       DB_USER: postgres
       DB_PASSWORD: postgres
       DB_NAME: news_db
